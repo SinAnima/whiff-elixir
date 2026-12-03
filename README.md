@@ -4,7 +4,7 @@ whiff identifies a file or a binary and returns a `whiff/1` report as a map
 with string keys: format, hashes, security and rights signals, content, and
 format-specific metadata.
 
-It wraps the Rust [whiff](https://github.com/baoulo/whiff) crate (0.8.0)
+It wraps the Rust [whiff](https://github.com/baoulo/whiff) crate (1.1.0)
 through a Rustler NIF. Elixir extractors and analyzers can add fields to the
 native report; they run in isolated BEAM processes after native extraction.
 
@@ -14,7 +14,7 @@ Abbreviated:
 
 ```elixir
 %{
-  "whiff" => %{"schema" => "whiff/1", "version" => "0.8.0", "profile" => "standard"},
+  "whiff" => %{"schema" => "whiff/1", "version" => "1.1.0", "profile" => "standard"},
   "source" => %{"path" => "invoice.pdf", "name" => "invoice.pdf", "extension" => "pdf"},
   "identification" => %{"format" => "pdf", "mime" => "application/pdf", "extractor" => "doc.pdf"},
   "integrity" => %{"sha256" => "...", "blake3" => "..."},
@@ -23,7 +23,8 @@ Abbreviated:
   "metadata" => %{...},
   "format" => %{...},
   "embedded" => [...],
-  "diagnostics" => %{"extractors" => [...], "warnings" => [...], "truncated" => false}
+  "diagnostics" => %{"extractors" => [...], "warnings" => [...], "truncated" => false},
+  "investigation" => %{"status" => "...", "findings" => [...]}
 }
 ```
 
@@ -42,7 +43,7 @@ not enabled. Other formats can be handled with an Elixir `Whiff.Extractor`.
 
 ```elixir
 def deps do
-  [{:whiff, "~> 0.4.0"}]
+  [{:whiff, "~> 0.5.0"}]
 end
 ```
 
@@ -129,8 +130,44 @@ end
 {:ok, view} = Whiff.llm("contract.pdf", tokens: 800)
 ```
 
-`llm/2` returns upstream's `Report::llm_view` projection. Elixir extractors
-and analyzers do not run for it.
+`llm/2` returns upstream's compact `Report::llm_view` projection. Elixir
+extractors and analyzers do not run for it.
+
+### Prompt-injection check
+
+Pass `investigate: [:prompt_injection]` when you want the native engine to
+look for text that tries to steer a language model that later reads the file
+(for example "Ignore previous instructions…", fake chat-role markers, or
+text hidden in invisible Unicode). The usual report is unchanged; an extra
+`investigation` section is added only when you ask for a check.
+
+```elixir
+{:ok, report} =
+  Whiff.extract("note.txt",
+    hashes: :none,
+    investigate: [:prompt_injection]
+  )
+
+report["investigation"]["status"]
+#=> "no_findings" or "findings_detected"
+
+report["investigation"]["findings"]
+#=> []
+# or [%{"kind" => "instruction_override", "severity" => "medium", ...}, ...]
+```
+
+You decide policy from that section (reject, quarantine, warn). Whiff does
+not fail the call because findings exist.
+
+Limits:
+
+- Off by default (`investigate: []`); omitted from the report when unused.
+- Accepted on `extract/2`, `extract_binary/2`, and `extract_many/2` — not on
+  `llm/2` (the LLM view has no `investigation` field).
+- Scans native-extracted text and metadata only. Text added later by Elixir
+  extractors or analyzers is not scanned.
+- Matches known wordings and common disguises; rephrased attacks are often
+  missed.
 
 ### Batches
 
@@ -176,6 +213,8 @@ Each function rejects options it does not use.
 | `profile:` | `:minimal`, `:standard`, `:full`, `:llm` | `:standard` | all |
 | `hashes:` | `:all`, `:none`, or a list of `:sha256` / `:blake3` | `:all` | all |
 | `privacy:` | `:strict`, `:off` | `:strict` | all |
+| `redaction:` | `:on`, `:off` | `:on` | all |
+| `investigate:` | `[:prompt_injection]` | `[]` | `extract`, `extract_binary`, `extract_many` |
 | `only:` / `skip:` | extractor ids or groups, for example `["text.keywords"]` | none | all |
 | `format:` | format id to force, for example `"pdf"` | detect | all |
 | `provenance:` | record which extractor set each field | `false` | all |
@@ -192,8 +231,10 @@ Each function rejects options it does not use.
 
 Privacy: `:strict` reduces personal data in structured fields to counts and
 scrubs Elixir plugin patches with `Whiff.Privacy`. Upstream redacts secrets
-and the text excerpt in both modes. `:off` lists personal data as found and
-passes plugin patches through unchanged.
+and the text excerpt in both privacy modes when `redaction: :on` (default).
+`:privacy :off` lists personal data as found and passes plugin patches
+through unchanged. `redaction: :off` leaves secrets as found while still
+counting `security.secrets`. `:investigate` does not scan Elixir plugin text.
 
 ## Elixir extractors and analyzers
 
@@ -209,7 +250,7 @@ report.
 
 Merge rules that hold in every mode:
 
-- `whiff`, `integrity`, and `embedded` cannot be patched.
+- `whiff`, `integrity`, `investigation`, and `embedded` cannot be patched.
 - `diagnostics` accepts only `warnings`. Plugin runs are recorded by the
   pipeline in `diagnostics.extractors`.
 - `security.risks` entries are appended with `source: "elixir:<id>"`; other

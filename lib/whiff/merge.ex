@@ -27,7 +27,7 @@ defmodule Whiff.Merge do
 
   | Section | Rule |
   |---|---|
-  | `whiff`, `integrity` | rejected (`:conflict`) |
+  | `whiff`, `integrity`, `investigation` | rejected (`:conflict`) |
   | `embedded` | rejected (`:invalid_report`) |
   | `diagnostics` | only `warnings` (list of strings); each is prefixed with `"elixir:<plugin_id>: "` |
   | `security` | `risks` entries are appended after validation, with `source` set to `"elixir:<plugin_id>"`; `secrets` and `personal_data` are rejected; other keys may be added but never replace a native value |
@@ -285,7 +285,7 @@ defmodule Whiff.Merge do
 
   defp section(_report, "embedded", _value, _ctx), do: invalid("embedded patches are not allowed")
 
-  defp section(_report, name, _value, _ctx) when name in ["whiff", "integrity"],
+  defp section(_report, name, _value, _ctx) when name in ["whiff", "integrity", "investigation"],
     do: conflict("cannot patch protected section `#{name}`")
 
   defp section(_report, name, value, _ctx) when not is_map(value),

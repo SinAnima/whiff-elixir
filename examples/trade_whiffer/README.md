@@ -5,7 +5,7 @@ text format. It depends on `whiff` like any other application and registers
 its extractor per call; nothing in `whiff` refers to it.
 
 This copy depends on the parent repository with `path: "../.."`. An
-application would use `{:whiff, "~> 0.4.0"}` from Hex. The path dependency
+application would use `{:whiff, "~> 0.5.0"}` from Hex. The path dependency
 also pulls the optional `:rustler` dependency so the NIF can be built from
 source.
 

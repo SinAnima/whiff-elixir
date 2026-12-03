@@ -1,4 +1,4 @@
-//! Stage 0 probe: pin whiff 0.8.0 and exercise Engine / llm_view / errors.
+//! Probe: pin whiff 1.1.0 and exercise Engine / llm_view / errors.
 
 use std::env;
 use std::path::PathBuf;

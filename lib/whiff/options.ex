@@ -8,18 +8,25 @@ defmodule Whiff.Options do
 
   alias Whiff.Error
 
-  @native_keys ~w(profile hashes privacy only skip format provenance limits)a
+  @native_keys ~w(profile hashes privacy redaction only skip format provenance limits)a
+  @investigate_key [:investigate]
   @pipeline_keys ~w(extractors analyzers mode strict plugin_timeout_ms override_fields)a
 
   @allowed %{
-    extract: @native_keys ++ @pipeline_keys ++ [:stage],
-    extract_binary: @native_keys ++ @pipeline_keys ++ [:name, :filename, :mime],
+    extract: @native_keys ++ @investigate_key ++ @pipeline_keys ++ [:stage],
+    extract_binary: @native_keys ++ @investigate_key ++ @pipeline_keys ++ [:name, :filename, :mime],
     llm: @native_keys ++ [:tokens, :stage],
-    extract_many: @native_keys ++ @pipeline_keys ++ [:stage, :max_concurrency, :on_error, :timeout]
+    extract_many:
+      @native_keys ++
+        @investigate_key ++
+        @pipeline_keys ++
+        [:stage, :max_concurrency, :on_error, :timeout]
   }
 
   @profiles ~w(minimal standard full llm)a
   @privacy ~w(strict off)a
+  @redaction ~w(on off)a
+  @investigate_checks ~w(prompt_injection)a
   @modes ~w(fallback augment override)a
   @stages ~w(never local)a
 
@@ -102,8 +109,12 @@ defmodule Whiff.Options do
   @spec to_native_json(map()) :: String.t()
   def to_native_json(opts) when is_map(opts) do
     opts
-    |> Map.take(@native_keys ++ [:tokens])
-    |> Enum.reject(fn {_k, v} -> is_nil(v) end)
+    |> Map.take(@native_keys ++ @investigate_key ++ [:tokens])
+    |> Enum.reject(fn
+      {_k, nil} -> true
+      {:investigate, []} -> true
+      _ -> false
+    end)
     |> Map.new(fn {k, v} -> {Atom.to_string(k), encode_value(v)} end)
     |> Jason.encode!()
   end
@@ -158,6 +169,8 @@ defmodule Whiff.Options do
     base = %{
       profile: :standard,
       privacy: :strict,
+      redaction: :on,
+      investigate: [],
       mode: :fallback,
       strict: false,
       plugin_timeout_ms: 5_000,
@@ -176,10 +189,23 @@ defmodule Whiff.Options do
 
   defp normalize_one(:profile, v) when v in @profiles, do: {:ok, v}
   defp normalize_one(:privacy, v) when v in @privacy, do: {:ok, v}
+  defp normalize_one(:redaction, v) when v in @redaction, do: {:ok, v}
   defp normalize_one(:mode, v) when v in @modes, do: {:ok, v}
   defp normalize_one(:stage, v) when v in @stages, do: {:ok, v}
   defp normalize_one(:on_error, v) when v in [:collect, :halt], do: {:ok, v}
   defp normalize_one(:hashes, v) when v in [:all, :none], do: {:ok, v}
+
+  defp normalize_one(:investigate, list) when is_list(list) do
+    if Enum.all?(list, &(&1 in @investigate_checks)) do
+      {:ok, Enum.uniq(list)}
+    else
+      invalid(
+        :investigate,
+        list,
+        "be a list of checks from #{inspect(@investigate_checks)}"
+      )
+    end
+  end
 
   defp normalize_one(:hashes, list) when is_list(list) and list != [] do
     if Enum.all?(list, &(&1 in [:sha256, :blake3])),
@@ -220,6 +246,11 @@ defmodule Whiff.Options do
 
   defp expectation(:profile), do: "be one of #{inspect(@profiles)}"
   defp expectation(:privacy), do: "be :strict or :off"
+  defp expectation(:redaction), do: "be :on or :off"
+
+  defp expectation(:investigate),
+    do: "be a list of checks from #{inspect(@investigate_checks)}"
+
   defp expectation(:mode), do: "be one of #{inspect(@modes)}"
   defp expectation(:stage), do: "be :never or :local"
   defp expectation(:on_error), do: "be :collect or :halt"
