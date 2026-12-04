@@ -15,23 +15,39 @@ defmodule Whiff do
   (`Whiff.Analyzer`) run afterwards in isolated BEAM processes, and their
   patches are merged by `Whiff.Merge`.
 
+  ## What's new in 0.5.0
+
+  * Upstream Rust whiff **1.1.0** (schema id still `whiff/1`).
+  * **`:redaction`** — `:on` (default) or `:off`. Independent of `:privacy`.
+    With `:off`, secrets stay visible in content while still counted in
+    `security.secrets`. See `extract/2`.
+  * **`:investigate`** — pass `[:prompt_injection]` on `extract/2`,
+    `extract_binary/2`, or `extract_many/2` to add `report["investigation"]`
+    (prompt-injection scan). Not accepted by `llm/2`. Findings are advisory;
+    Elixir plugin text is not scanned. See `extract/2`.
+
   ## Options
 
   Each function lists the options it accepts. An option a function does not
-  use is rejected with `:invalid_option`.
+  use is rejected with `:invalid_option`. Full per-option detail and examples
+  live on `extract/2` (and `llm/2` / `extract_many/2` for their extras).
 
-  Native options (all extract and LLM functions):
+  Native options (extract and LLM functions unless noted):
 
   | Option | Values | Default |
   |---|---|---|
   | `:profile` | `:minimal`, `:standard`, `:full`, `:llm` | `:standard` |
   | `:hashes` | `:all`, `:none`, or a non-empty list of `:sha256` / `:blake3` | upstream default (`:all`) |
-  | `:privacy` | `:strict`, `:off`. `:off` reports personal data unredacted and disables the Elixir patch scrub | `:strict` |
-  | `:only` | extractor ids or groups to run exclusively, for example `["text.plain"]` | all |
-  | `:skip` | extractor ids or groups never to run, for example `["text.keywords"]` | none |
-  | `:format` | force a format id instead of detecting, for example `"pdf"` | detect |
-  | `:provenance` | record which extractor set each field in `diagnostics.provenance` | `false` |
+  | `:privacy` | `:strict`, `:off` | `:strict` |
+  | `:redaction` **(new in 0.5.0)** | `:on`, `:off` | `:on` |
+  | `:investigate` **(new in 0.5.0)** | `[:prompt_injection]` (not on `llm/2`) | `[]` |
+  | `:only` | extractor ids or groups, for example `["text.plain"]` | all |
+  | `:skip` | extractor ids or groups, for example `["text.keywords"]` | none |
+  | `:format` | force a format id, for example `"pdf"` | detect |
+  | `:provenance` | record field sources in `diagnostics.provenance` | `false` |
   | `:limits` | keyword list, see below | profile limits |
+
+  `:privacy` and `:redaction` are independent.
 
   `:limits` keys (native engine only; Elixir plugins use `:plugin_timeout_ms`):
 
@@ -64,8 +80,8 @@ defmodule Whiff do
   * `:augment` runs supporting extractors after native extraction and adds
     fields without replacing native values.
   * `:override` runs supporting extractors and replaces the paths listed in
-    `:override_fields`. `whiff`, `integrity`, `embedded`, and existing
-    `security` values are never replaced.
+    `:override_fields`. `whiff`, `integrity`, `investigation`, `embedded`, and
+    existing `security` values are never replaced.
 
   ## Quick start
 
@@ -85,7 +101,7 @@ defmodule Whiff do
   ## Example
 
       %{
-        "whiff" => %{"schema" => "whiff/1", "version" => "0.8.0", "profile" => "standard"},
+        "whiff" => %{"schema" => "whiff/1", "version" => "1.1.0", "profile" => "standard"},
         "identification" => %{"format" => "text", "mime" => "text/plain", "extractor" => "text.plain"},
         "diagnostics" => %{"extractors" => [%{"id" => "text.plain", "status" => "ok"}], "truncated" => false}
       }
@@ -131,19 +147,63 @@ defmodule Whiff do
 
   * `path` — file path as a binary. Any bytes are accepted on Unix; Windows
     paths must be valid UTF-8.
-  * `opts` — native options, plugin options (see the moduledoc), and:
-    * `:stage` — `:never` (default) or `:local`. `:local` copies the file into
-      a private directory under `config :whiff, :scratch_dir` before the NIF
-      opens it, which keeps slow network reads off DirtyCpu threads. The
-      report still describes the original file: `source.path` and
-      filesystem fields are rewritten from the original (times at second
-      precision), and a `diagnostics.warnings` entry says which fields were
-      omitted.
+  * `opts` — keyword list. Unknown keys, wrong types, and options meant for
+    another function (for example `tokens:`) return `:invalid_option`.
+
+  ## Options
+
+  ### New in 0.5.0
+
+  * `:redaction` — `:on` (default) or `:off`. Independent of `:privacy`.
+    `:on` replaces secrets in content (tokens, passwords, credential
+    assignments) with markers such as `"[redacted:credential_assignment]"`.
+    `:off` leaves those strings as found; they are still counted in
+    `security.secrets`. Personal data in the excerpt follows `:privacy`, not
+    this switch.
+
+  * `:investigate` — list of checks. Today only `[:prompt_injection]`.
+    Default `[]` (no `investigation` section). When set, the native engine
+    scans extracted text and metadata for text meant to steer a later LLM
+    reader and adds `report["investigation"]` with `"status"`, `"coverage"`,
+    `"findings"`, etc. Findings do **not** fail the call. Not accepted by
+    `llm/2`. Text added by Elixir extractors/analyzers is **not** scanned.
+    Rules match known wordings and common disguises; paraphrases are often
+    missed.
+
+  ### Native
+
+  * `:profile` — `:minimal` | `:standard` (default) | `:full` | `:llm`
+  * `:hashes` — `:all` (default) | `:none` | non-empty list of `:sha256` /
+    `:blake3`
+  * `:privacy` — `:strict` (default) | `:off`. `:strict` redacts personal
+    data in the excerpt and structured fields (to counts). `:off` keeps
+    personal data visible and skips the Elixir plugin patch scrub
+  * `:only` / `:skip` — lists of extractor id strings (for example
+    `["text.plain"]`)
+  * `:format` — force a format id string (for example `"pdf"`) instead of
+    detecting
+  * `:provenance` — `true` records field sources under
+    `diagnostics.provenance` (default `false`)
+  * `:limits` — keyword list; keys and ranges are listed in the moduledoc
+  * `:stage` — `:never` (default) or `:local`. `:local` copies the file into
+    a private directory under `config :whiff, :scratch_dir` before the NIF
+    opens it. The report still describes the original path; see the README
+
+  ### Plugins
+
+  * `:mode` — `:fallback` (default) | `:augment` | `:override`
+  * `:extractors` / `:analyzers` — behaviour modules; replace app config
+  * `:strict` — `true` turns the first plugin failure into `{:error, _}`
+    (default `false`)
+  * `:plugin_timeout_ms` — 1..600_000 per callback (default `5000`)
+  * `:override_fields` — dotted paths `:override` may replace (for example
+    `["content.title"]`)
 
   ## Returns
 
   * `{:ok, report}`. Extractor problems inside a readable file are reported
-    in `report["diagnostics"]`, not as errors.
+    in `report["diagnostics"]`, not as errors. With `:investigate`, look at
+    `report["investigation"]` for findings.
   * `{:error, %Whiff.Error{}}` with reason:
     * `:enoent`, `:eacces` — the path cannot be inspected
     * `:invalid_option` — unknown or invalid option, or `stage: :local` over
@@ -159,6 +219,24 @@ defmodule Whiff do
       iex> {:ok, report} = Whiff.extract("test/fixtures/hello.txt", hashes: :none)
       iex> report["source"]["name"]
       "hello.txt"
+
+      iex> {:ok, report} =
+      ...>   Whiff.extract("test/fixtures/investigate_override.txt",
+      ...>     hashes: :none,
+      ...>     investigate: [:prompt_injection]
+      ...>   )
+      iex> report["investigation"]["status"]
+      "findings_detected"
+      iex> hd(report["investigation"]["findings"])["kind"]
+      "instruction_override"
+
+      iex> bytes = "api_key=sk-test-abcdefghijklmnopqrstuvwxyz\\n"
+      iex> {:ok, on} = Whiff.extract_binary(bytes, name: "env.txt", hashes: :none, redaction: :on, privacy: :off)
+      iex> {:ok, off} = Whiff.extract_binary(bytes, name: "env.txt", hashes: :none, redaction: :off, privacy: :off)
+      iex> on["content"]["excerpt"]
+      "[redacted:credential_assignment]"
+      iex> off["content"]["excerpt"]
+      "api_key=sk-test-abcdefghijklmnopqrstuvwxyz"
 
       iex> {:error, err} = Whiff.extract("test/fixtures/missing.txt")
       iex> {err.reason, err.path}
@@ -205,10 +283,13 @@ defmodule Whiff do
   @doc """
   Extract a `whiff/1` report from bytes in memory.
 
+  Accepts the same native and plugin options as `extract/2`, including the
+  0.5.0 options `:redaction` and `:investigate`, plus:
+
   ## Arguments
 
   * `bytes` — the payload
-  * `opts` — native options, plugin options (see the moduledoc), and:
+  * `opts` — as `extract/2`, and:
     * `:name` or `:filename` (not both) — file name used for detection and
       `source.name`, for example `"invoice.pdf"`. Default: none (detection
       by content only; `Whiff.Input` uses `"input.bin"`).
@@ -267,12 +348,14 @@ defmodule Whiff do
   Compact projection of a file's report for LLM context (upstream
   `Report::llm_view`).
 
-  Elixir extractors and analyzers do not run for this function.
+  Elixir extractors and analyzers do not run for this function. Accepts
+  native options including **`:redaction` (new in 0.5.0)**. Does **not**
+  accept `:investigate` — the LLM view has no `investigation` section.
 
   ## Arguments
 
   * `path` — file path as a binary
-  * `opts` — native options (see the moduledoc), `:stage` (as in `extract/2`), and:
+  * `opts` — native options (see `extract/2`), `:stage`, and:
     * `:tokens` — approximate token budget, 1..100_000 (default `800`)
 
   ## Returns
@@ -338,7 +421,8 @@ defmodule Whiff do
 
   * `paths` — list of path binaries. A non-binary element yields an
     `:unsupported_input` result for that element.
-  * `opts` — the options of `extract/2`, plus:
+  * `opts` — the options of `extract/2` (including **`:redaction`** and
+    **`:investigate`**, new in 0.5.0), plus:
     * `:max_concurrency` — 1..128 (default `4`). Native calls are also bounded
       by `config :whiff, :native_max_concurrency`.
     * `:on_error` — `:collect` (default) returns every result; `:halt` stops

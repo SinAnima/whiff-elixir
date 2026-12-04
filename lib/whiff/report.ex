@@ -10,7 +10,7 @@ defmodule Whiff.Report do
 
   @top_level ~w(
     whiff source identification system temporal security rights physical
-    integrity content metadata format embedded diagnostics
+    integrity content metadata format embedded diagnostics investigation
   )
 
   @doc """

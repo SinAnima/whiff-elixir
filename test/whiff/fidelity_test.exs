@@ -63,14 +63,26 @@ defmodule Whiff.FidelityTest do
     end
   end
 
-  test "native text redaction applies under both privacy modes" do
-    # Upstream redacts secrets and the text excerpt in both modes; `:off`
-    # changes how personal data in structured fields is reported.
-    for privacy <- [:strict, :off] do
-      {:ok, report} = Whiff.extract(fixture("pii.txt"), hashes: :none, privacy: privacy)
-      assert report["content"]["excerpt"] =~ "[redacted:email]"
-      refute report["content"]["excerpt"] =~ "jane.doe@example.com"
-    end
+  test "privacy: :strict redacts personal data in the excerpt; :off leaves it" do
+    {:ok, strict} = Whiff.extract(fixture("pii.txt"), hashes: :none, privacy: :strict)
+    assert strict["content"]["excerpt"] =~ "[redacted:email]"
+    refute strict["content"]["excerpt"] =~ "jane.doe@example.com"
+
+    {:ok, off} = Whiff.extract(fixture("pii.txt"), hashes: :none, privacy: :off)
+    assert off["content"]["excerpt"] =~ "jane.doe@example.com"
+  end
+
+  test "redaction: :off leaves credential assignments in the excerpt" do
+    bytes = "api_key=sk-test-abcdefghijklmnopqrstuvwxyz\n"
+
+    {:ok, on} =
+      Whiff.extract_binary(bytes, name: "env.txt", hashes: :none, redaction: :on, privacy: :off)
+
+    {:ok, off} =
+      Whiff.extract_binary(bytes, name: "env.txt", hashes: :none, redaction: :off, privacy: :off)
+
+    assert on["content"]["excerpt"] == "[redacted:credential_assignment]"
+    assert off["content"]["excerpt"] =~ "sk-test-"
   end
 
   test "plugin-merged reports validate against the schema" do

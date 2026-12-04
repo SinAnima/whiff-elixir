@@ -11,6 +11,8 @@ defmodule Whiff.OptionsTest do
     assert opts == %{
              profile: :standard,
              privacy: :strict,
+             redaction: :on,
+             investigate: [],
              mode: :fallback,
              strict: false,
              plugin_timeout_ms: 5_000,
@@ -39,6 +41,9 @@ defmodule Whiff.OptionsTest do
     assert {:error, %Whiff.Error{details: %{unknown: [:extractors, :mode]}}} =
              Options.validate([extractors: [], mode: :augment], :llm)
 
+    assert {:error, %Whiff.Error{details: %{unknown: [:investigate]}}} =
+             Options.validate([investigate: [:prompt_injection]], :llm)
+
     assert {:error, %Whiff.Error{details: %{unknown: [:max_concurrency]}}} =
              Options.validate([max_concurrency: 2], :extract)
 
@@ -46,7 +51,12 @@ defmodule Whiff.OptionsTest do
              Options.validate([max_concurrency: 2, on_error: :halt, timeout: 10], :extract_many)
 
     assert {:ok, _} = Options.validate([name: "a.txt", mime: "text/plain"], :extract_binary)
-    assert {:ok, _} = Options.validate([tokens: 10, stage: :local], :llm)
+    assert {:ok, _} = Options.validate([tokens: 10, stage: :local, redaction: :off], :llm)
+
+    assert {:ok, opts} =
+             Options.validate([investigate: [:prompt_injection, :prompt_injection]], :extract)
+
+    assert opts.investigate == [:prompt_injection]
   end
 
   test "duplicates and name+filename are rejected" do
@@ -60,6 +70,8 @@ defmodule Whiff.OptionsTest do
     valid = [
       profile: :minimal,
       privacy: :off,
+      redaction: :off,
+      investigate: [:prompt_injection],
       mode: :override,
       hashes: [:sha256, :sha256],
       only: ["text.plain"],
@@ -73,10 +85,14 @@ defmodule Whiff.OptionsTest do
 
     assert {:ok, opts} = Options.validate(valid)
     assert opts.hashes == [:sha256]
+    assert opts.redaction == :off
+    assert opts.investigate == [:prompt_injection]
 
     for {key, value} <- [
           profile: :turbo,
           privacy: :maybe,
+          redaction: :maybe,
+          investigate: [:nope],
           mode: :nope,
           hashes: [],
           hashes: [:md5],
@@ -177,9 +193,18 @@ defmodule Whiff.OptionsTest do
              "profile" => "full",
              "hashes" => ["sha256"],
              "privacy" => "off",
+             "redaction" => "on",
              "provenance" => true,
              "limits" => %{"max_depth" => 2},
              "tokens" => 800
            }
+
+    {:ok, with_inv} =
+      Options.validate(investigate: [:prompt_injection], redaction: :off, hashes: :none)
+
+    decoded = Jason.decode!(Options.to_native_json(with_inv))
+    assert decoded["investigate"] == ["prompt_injection"]
+    assert decoded["redaction"] == "off"
+    refute Map.has_key?(Jason.decode!(Options.to_native_json(%{investigate: []})), "investigate")
   end
 end

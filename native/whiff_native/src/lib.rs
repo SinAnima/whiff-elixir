@@ -16,7 +16,8 @@ use std::time::Duration;
 use rustler::{Binary, Encoder, Env, NewBinary, Term};
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use whiff::{Engine, Error as WhiffError, Hashes, Limits, Privacy, Profile};
+use whiff::report::Check;
+use whiff::{Engine, Error as WhiffError, Hashes, Limits, Privacy, Profile, Redaction};
 
 mod atoms {
     rustler::atoms! {
@@ -41,6 +42,8 @@ struct NativeOptions {
     #[serde(default)]
     privacy: Option<String>,
     #[serde(default)]
+    redaction: Option<String>,
+    #[serde(default)]
     only: Option<Vec<String>>,
     #[serde(default)]
     skip: Option<Vec<String>>,
@@ -50,6 +53,8 @@ struct NativeOptions {
     provenance: Option<bool>,
     #[serde(default)]
     limits: Option<LimitsOpt>,
+    #[serde(default)]
+    investigate: Option<Vec<String>>,
     #[serde(default)]
     tokens: Option<usize>,
 }
@@ -231,6 +236,10 @@ fn build_engine(opts: &NativeOptions) -> Result<Engine, NifError> {
         let privacy: Privacy = p.parse().map_err(|e: String| invalid(e))?;
         builder = builder.privacy(privacy);
     }
+    if let Some(ref r) = opts.redaction {
+        let redaction: Redaction = r.parse().map_err(|e: String| invalid(e))?;
+        builder = builder.redaction(redaction);
+    }
     if let Some(ref only) = opts.only {
         builder = builder.only(only.clone());
     }
@@ -248,7 +257,18 @@ fn build_engine(opts: &NativeOptions) -> Result<Engine, NifError> {
         let limits = apply_limits(profile.unwrap_or_default().limits(), lim)?;
         builder = builder.limits(limits);
     }
+    if let Some(ref checks) = opts.investigate {
+        let checks = checks_from(checks)?;
+        builder = builder.investigate(checks);
+    }
     Ok(builder.build())
+}
+
+fn checks_from(names: &[String]) -> Result<Vec<Check>, NifError> {
+    names
+        .iter()
+        .map(|name| name.parse::<Check>().map_err(|e: String| invalid(e)))
+        .collect()
 }
 
 fn tokens_from(opts: &NativeOptions) -> Result<usize, NifError> {
@@ -466,11 +486,33 @@ mod tests {
     }
 
     #[test]
-    fn invalid_profile_and_privacy_are_errors() {
+    fn invalid_profile_privacy_and_redaction_are_errors() {
         let bad_profile = parse_options(r#"{"profile": "turbo"}"#).expect("parse");
         assert!(build_engine(&bad_profile).is_err());
         let bad_privacy = parse_options(r#"{"privacy": "maybe"}"#).expect("parse");
         assert!(build_engine(&bad_privacy).is_err());
+        let bad_redaction = parse_options(r#"{"redaction": "maybe"}"#).expect("parse");
+        assert!(build_engine(&bad_redaction).is_err());
+    }
+
+    #[test]
+    fn investigate_checks_are_parsed() {
+        let ok = parse_options(r#"{"investigate": ["prompt_injection"]}"#).expect("parse");
+        assert!(build_engine(&ok).is_ok());
+        let hyphen = parse_options(r#"{"investigate": ["prompt-injection"]}"#).expect("parse");
+        assert!(build_engine(&hyphen).is_ok());
+        let empty = parse_options(r#"{"investigate": []}"#).expect("parse");
+        assert!(build_engine(&empty).is_ok());
+        let bad = parse_options(r#"{"investigate": ["nope"]}"#).expect("parse");
+        assert!(build_engine(&bad).is_err());
+    }
+
+    #[test]
+    fn redaction_on_and_off() {
+        let on = parse_options(r#"{"redaction": "on"}"#).expect("parse");
+        assert!(build_engine(&on).is_ok());
+        let off = parse_options(r#"{"redaction": "off"}"#).expect("parse");
+        assert!(build_engine(&off).is_ok());
     }
 
     #[test]

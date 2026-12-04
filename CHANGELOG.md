@@ -2,7 +2,30 @@
 
 All notable changes to this project will be documented in this file.
 
-## 0.4.0 — unreleased
+## 0.5.0 — unreleased
+
+### Added
+
+- `redaction: :on | :off` (default `:on`) on `extract/2`, `extract_binary/2`,
+  `llm/2`, and `extract_many/2`. Independent of `:privacy`. `:off` leaves
+  secrets as found in content while still counting `security.secrets`.
+- `investigate: [:prompt_injection]` on `extract/2`, `extract_binary/2`, and
+  `extract_many/2` (not on `llm/2`). Adds `report["investigation"]` with
+  status, coverage, gaps, and findings. Rules match known wordings; Elixir
+  plugin patches are not scanned.
+- Schema risk category `prompt_injection` (plugins may append matching
+  `security.risks` entries). `investigation` is a protected Merge section.
+
+### Changed
+
+- Upstream Rust `whiff` pin **0.8.0 → 1.1.0** (`common` feature only). Report
+  schema id remains `whiff/1`; `priv/schemas/whiff-1.schema.json` refreshed.
+- Hidden Word / PowerPoint / Excel text no longer feeds language, keywords,
+  summary, or excerpt (upstream 1.1). Markdown HTML comments are read as
+  hidden `text.comment`.
+- Golden fixtures regenerated against whiff 1.1.0.
+
+## 0.4.0 — 2026-11-13
 
 ### Changed
 

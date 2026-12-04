@@ -22,6 +22,7 @@ defmodule Whiff.MergeTest do
     test "protected and unknown sections are rejected" do
       assert conflict?(Merge.merge(@base, %{"whiff" => %{"schema" => "x"}}))
       assert conflict?(Merge.merge(@base, %{"integrity" => %{}}))
+      assert conflict?(Merge.merge(@base, %{"investigation" => %{"status" => "ok"}}))
       assert invalid?(Merge.merge(@base, %{"embedded" => [%{}]}))
       assert invalid?(Merge.merge(@base, %{"plugins" => %{"x" => 1}}))
       assert invalid?(Merge.merge(@base, %{"content" => "not-a-map"}))
@@ -54,6 +55,21 @@ defmodule Whiff.MergeTest do
 
       assert [%{"source" => "office"}, %{"kind" => "custom", "source" => "elixir:scan"}] =
                merged["security"]["risks"]
+    end
+
+    test "prompt_injection risks can be appended by plugins" do
+      risk = %{
+        "kind" => "instruction_override",
+        "category" => "prompt_injection",
+        "severity" => "medium"
+      }
+
+      assert {:ok, merged} =
+               Merge.merge(@base, %{"security" => %{"risks" => [risk]}}, plugin_id: "guard")
+
+      assert Enum.any?(merged["security"]["risks"], fn r ->
+               r["category"] == "prompt_injection" and r["source"] == "elixir:guard"
+             end)
     end
 
     test "invalid risk entries are rejected" do
